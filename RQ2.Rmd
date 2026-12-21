@@ -1,0 +1,279 @@
+---
+title: "RQ2 Results: Hierarchical Regression Predicting Reading Comprehension Beyond Vocabulary"
+subtitle: "N = 226"
+output:
+  pdf_document:
+    latex_engine: xelatex
+mainfont: Times New Roman
+geometry: margin=1in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+
+library(readxl)
+library(flextable)
+library(officer)
+library(sandwich)
+```
+
+```{r install, eval = FALSE}
+# Run once in the Console if any package is missing (not run when knitting)
+install.packages(c("readxl", "flextable", "officer", "sandwich", "rmarkdown", "tinytex"))
+```
+
+```{r import-data}
+path <- "/Users/moonys/Documents/GitHub/korean-english-spelling-scoring"
+
+df <- as.data.frame(read_excel(file.path(path, "data", "korean-english-spelling-deidentified-rawSum.xlsx")))
+```
+
+```{r data-org}
+# ---- Variables (order used in every table) ----
+score_vars_raw <- c("HDO_COR", "HDP_PP",              # HD: human dichotomous
+                    "HCO_LS", "HCP_SS", "HCP_IS",     # HC: human continuous
+                    "CCO_DL", "CCO_CS", "CCP_ED")     # CC: computer continuous
+outcome <- "RC"
+control <- "VOC"
+
+# Make sure all analysis variables are numeric (guards against text entries such as "N")
+df[c(score_vars_raw, outcome, control)] <-
+  lapply(df[c(score_vars_raw, outcome, control)],
+         function(x) suppressWarnings(as.numeric(as.character(x))))
+stopifnot(all(sapply(df[c(score_vars_raw, outcome, control)], is.numeric)))
+```
+
+```{r reverse-coding}
+# ---- Reverse DL and Editex so higher = better spelling ----
+# DL and Editex are sums of raw item distances (higher = more errors)
+df$CCO_DL_R <- -1 * df$CCO_DL
+df$CCP_ED_R <- -1 * df$CCP_ED
+
+score_vars <- c("HDO_COR", "HDP_PP",
+                "HCO_LS", "HCP_SS", "HCP_IS",
+                "CCO_DL_R", "CCO_CS", "CCP_ED_R")
+
+var_labels <- c(HDO_COR = "Correctness", HDP_PP = "Phonological Plausibility",
+                HCO_LS = "Letter Sequence", HCP_SS = "Sound Spelling", HCP_IS = "Invented Spelling",
+                CCO_DL_R = "Damerau\u2013Levenshtein", CCO_CS = "Cosine Similarity", CCP_ED_R = "Editex")
+var_type  <- c(HDO_COR = "HD", HDP_PP = "HD", HCO_LS = "HC", HCP_SS = "HC", HCP_IS = "HC",
+               CCO_DL_R = "CC", CCO_CS = "CC", CCP_ED_R = "CC")
+```
+
+```{r composites}
+# ---- Composites: mean of member z scores, restandardized ----
+groups <- list(
+  HD     = c("HDO_COR", "HDP_PP"),
+  HC     = c("HCO_LS", "HCP_SS", "HCP_IS"),
+  CC     = c("CCO_DL_R", "CCO_CS", "CCP_ED_R"),
+  O      = c("HDO_COR", "HCO_LS", "CCO_DL_R", "CCO_CS"),
+  P_IS   = c("HDP_PP", "HCP_SS", "HCP_IS", "CCP_ED_R"),
+  P_noIS = c("HDP_PP", "HCP_SS", "CCP_ED_R")
+)
+group_labels <- c(HD = "Human Dichotomous", HC = "Human Continuous",
+                  CC = "Computer Continuous", O = "Orthographic",
+                  P_IS = "Phonological (incl. Invented Spelling)",
+                  P_noIS = "Phonological (excl. Invented Spelling)")
+contrasts <- list(
+  "Human Dichotomous - Human Continuous"     = c("HD", "HC"),
+  "Human Dichotomous - Computer Continuous"  = c("HD", "CC"),
+  "Human Continuous - Computer Continuous"   = c("HC", "CC"),
+  "Orthographic - Phonological (incl. IS)"   = c("O", "P_IS"),
+  "Orthographic - Phonological (excl. IS)"   = c("O", "P_noIS")
+)
+
+# ---- Analysis data set ----
+need <- c("ID", outcome, control, score_vars)
+stopifnot(all(need %in% names(df)), !anyDuplicated(df$ID), !anyNA(df[need]))
+dat <- df[, need]
+for (g in names(groups)) dat[[g]] <- as.numeric(scale(rowMeans(scale(dat[, groups[[g]]]))))
+nrow(dat)
+```
+
+
+```{r analysis}
+# ---- Hierarchical regression: Step 1 = VOC, Step 2 = VOC + predictor ----
+hier_reg <- function(d, y, x) {
+  d   <- d[, c(y, control, x)]
+  dz  <- as.data.frame(scale(d))
+  m1  <- lm(reformulate(control, y), data = d)
+  m2  <- lm(reformulate(c(control, x), y), data = d)
+  m2z <- lm(reformulate(c(control, x), y), data = dz)
+  s1 <- summary(m1); s2 <- summary(m2)
+  fc <- anova(m1, m2)
+  ci <- confint(m2)[x, ]
+  r_vx <- cor(d[[control]], d[[x]])
+  aux <- lm(resid(m2)^2 ~ d[[control]] + d[[x]])       # Breusch-Pagan
+  bp  <- nrow(d) * summary(aux)$r.squared
+  cook <- cooks.distance(m2)
+  se_hc3 <- sqrt(diag(vcovHC(m2, type = "HC3")))[x]   # heteroscedasticity-consistent SE
+  t_hc3  <- coef(m2)[x] / se_hc3
+  data.frame(
+    predictor = x, n = nrow(d),
+    R2_step1 = s1$r.squared, R2_step2 = s2$r.squared, adjR2_step2 = s2$adj.r.squared,
+    dR2 = s2$r.squared - s1$r.squared,
+    F_change = fc$F[2], df1 = fc$Df[2], df2 = fc$Res.Df[2], p_change = fc$`Pr(>F)`[2],
+    f2 = (s2$r.squared - s1$r.squared) / (1 - s2$r.squared),
+    B = coef(m2)[x], SE = s2$coefficients[x, "Std. Error"],
+    B_CI_lower = ci[1], B_CI_upper = ci[2],
+    beta = coef(m2z)[x], t = s2$coefficients[x, "t value"], p = s2$coefficients[x, "Pr(>|t|)"],
+    SE_HC3 = se_hc3, p_HC3 = 2 * pt(-abs(t_hc3), df = m2$df.residual),
+    beta_VOC_step2 = coef(m2z)[control], p_VOC_step2 = s2$coefficients[control, "Pr(>|t|)"],
+    VIF = 1 / (1 - r_vx^2), resid_SW_p = shapiro.test(resid(m2))$p.value,
+    BP_p = pchisq(bp, df = 2, lower.tail = FALSE),
+    max_cook = max(cook), n_cook_gt_4n = sum(cook > 4 / nrow(d)),
+    row.names = NULL
+  )
+}
+round_df <- function(df, d = 3) { num <- sapply(df, is.numeric); df[num] <- round(df[num], d); df }
+```
+
+```{r models}
+# ---- Step 1 model (Vocabulary only) ----
+m_s1  <- lm(RC ~ VOC, data = dat)
+m_s1z <- lm(RC ~ VOC, data = as.data.frame(scale(dat[, c("RC", "VOC")])))
+s     <- summary(m_s1)
+step1 <- data.frame(n = nrow(dat), R2 = s$r.squared,
+                    F = s$fstatistic[1], df1 = s$fstatistic[2], df2 = s$fstatistic[3],
+                    p = pf(s$fstatistic[1], s$fstatistic[2], s$fstatistic[3], lower.tail = FALSE),
+                    beta_VOC = coef(m_s1z)["VOC"], row.names = NULL)
+
+# ---- Table 3: each scoring method in a separate model ----
+indiv <- do.call(rbind, lapply(score_vars, function(x) hier_reg(dat, outcome, x)))
+
+# ---- Table A1: composites ----
+grouped <- do.call(rbind, lapply(names(groups), function(g) hier_reg(dat, outcome, g)))
+```
+
+```{r bootstrap, cache = TRUE}
+# ---- Table A2: paired bootstrap of Delta R2 differences between composites ----
+set.seed(2026)
+B <- 5000
+r2 <- function(y, X) {
+  fit <- lm.fit(cbind(1, X), y)
+  1 - sum(fit$residuals^2) / sum((y - mean(y))^2)
+}
+preds <- names(groups)
+n <- nrow(dat)
+boot_dR2 <- matrix(NA, B, length(preds), dimnames = list(NULL, preds))
+for (b in 1:B) {
+  db   <- dat[sample.int(n, n, replace = TRUE), ]
+  r2_1 <- r2(db[[outcome]], as.matrix(db[control]))
+  for (x in preds) boot_dR2[b, x] <- r2(db[[outcome]], as.matrix(db[c(control, x)])) - r2_1
+}
+p_boot <- function(d) min(1, 2 * min(mean(d <= 0), mean(d >= 0)))
+group_contrasts <- do.call(rbind, lapply(names(contrasts), function(cn) {
+  a <- contrasts[[cn]][1]; b <- contrasts[[cn]][2]
+  obs <- grouped$dR2[grouped$predictor == a] - grouped$dR2[grouped$predictor == b]
+  dd  <- boot_dR2[, a] - boot_dR2[, b]
+  data.frame(contrast = cn, diff_dR2 = obs,
+             CI_lower = quantile(dd, .025), CI_upper = quantile(dd, .975),
+             p_boot = p_boot(dd), row.names = NULL)
+}))
+```
+
+```{r apa-helpers}
+# ---- APA formatting helpers ----
+mns  <- function(x) gsub("-", "\u2212", x)
+f2   <- function(x, d = 2) mns(formatC(x, format = "f", digits = d))
+f0b  <- function(x, d = 2) { x <- round(x, d); x[x == 0] <- 0
+  mns(sub("^(-?)0\\.", "\\1.", formatC(x, format = "f", digits = d))) }
+fmtp <- function(p) ifelse(p < .001, "< .001", sub("^0", "", sprintf("%.3f", p)))
+apa_ft <- function(ft, ncols) {
+  ft <- font(ft, fontname = "Times New Roman", part = "all")
+  ft <- fontsize(ft, size = 10, part = "all")
+  ft <- border_remove(ft)
+  b  <- fp_border(color = "black", width = 1)
+  ft <- hline_top(ft, border = b, part = "header")
+  ft <- hline_bottom(ft, border = b, part = "header")
+  ft <- hline_bottom(ft, border = b, part = "body")
+  ft <- align(ft, j = 2:ncols, align = "center", part = "all")
+  ft <- padding(ft, padding.top = 1, padding.bottom = 1, part = "all")
+  ft <- autofit(ft)
+  fit_to_width(ft, max_width = 6.5)
+}
+blank_row <- function(template, txt) { r <- template[1, ]; r[] <- ""; r[[1]] <- txt; r }
+reg_rows  <- function(tab, preds, labels) {
+  t <- tab[match(preds, tab$predictor), ]
+  data.frame(Predictor = labels, beta = f0b(t$beta), dR2 = f0b(t$dR2, 3),
+             Fc = f2(t$F_change), p = fmtp(t$p_change), row.names = NULL)
+}
+reg_header <- function(ft, first = "Predictor") {
+  ft <- set_header_labels(ft, Predictor = first, beta = "\u03b2", dR2 = "\u0394R\u00b2",
+                          Fc = "F Change", p = "p")
+  italic(ft, j = c("Fc", "p"), part = "header")
+}
+```
+
+\newpage
+
+**Table 3**
+
+*Hierarchical Regression Predicting Reading Comprehension From Each Spelling Scoring Method Beyond Vocabulary*
+
+```{r table3}
+body <- reg_rows(indiv, score_vars, paste0("   ", var_labels[score_vars]))
+step_row <- data.frame(Predictor = "Step 1: Vocabulary", beta = f0b(step1$beta_VOC),
+                       dR2 = f0b(step1$R2, 3), Fc = f2(step1$F), p = fmtp(step1$p))
+t3 <- rbind(step_row,
+            blank_row(step_row, "Step 2: Vocabulary + Scoring Method"),
+            blank_row(step_row, "Human Dichotomous"),   body[1:2, ],
+            blank_row(step_row, "Human Continuous"),    body[3:5, ],
+            blank_row(step_row, "Computer Continuous"), body[6:8, ])
+ft3 <- reg_header(flextable(t3))
+ft3 <- italic(ft3, i = c(3, 6, 10), j = 1, part = "body")
+apa_ft(ft3, ncols = ncol(t3))
+```
+
+*Note.* *N* = 226. Damerau–Levenshtein and Editex are raw-sum distances, reverse-coded (−1 × sum) so that higher values indicate more accurate spelling; Cosine Similarity is the sum of item letter-bigram cosines. For Step 1, the Δ*R*² column shows *R*² and the *F* test is for the Vocabulary-only model, *F*(1, `r step1$df2`). For Step 2, β is the standardized coefficient of the scoring method with Vocabulary in the model, Δ*R*² is the variance explained beyond Vocabulary, and *F* Change tests Δ*R*², *F*(1, `r indiv$df2[1]`). Each scoring method was entered in a separate model.
+
+\newpage
+
+**Table A1**
+
+*Hierarchical Regression Predicting Reading Comprehension From Grouped Scoring Methods Beyond Vocabulary*
+
+```{r tableA1}
+gk   <- names(groups)
+body <- reg_rows(grouped, gk, paste0("   ", group_labels[gk]))
+tA1  <- rbind(blank_row(body, "Scoring Type"), body[1:3, ],
+              blank_row(body, "Linguistic Focus"), body[4:6, ])
+ftA1 <- reg_header(flextable(tA1), first = "Composite")
+ftA1 <- italic(ftA1, i = c(1, 5), j = 1, part = "body")
+apa_ft(ftA1, ncols = ncol(tA1))
+```
+
+*Note.* *N* = 226. Each composite is the mean of the *z* scores of its member scoring methods, restandardized, and was entered at Step 2 after Vocabulary in a separate model. Human Dichotomous = Correctness, Phonological Plausibility; Human Continuous = Letter Sequence, Sound Spelling, Invented Spelling; Computer Continuous = Damerau–Levenshtein, Cosine Similarity, Editex; Orthographic = Correctness, Letter Sequence, Damerau–Levenshtein, Cosine Similarity; Phonological = Phonological Plausibility, Sound Spelling, Editex, and Invented Spelling where indicated. *F* Change *df* = (1, `r grouped$df2[1]`).
+
+**Table A2**
+
+*Differences in Variance in Reading Comprehension Explained Beyond Vocabulary Between Grouped Scoring Methods*
+
+```{r tableA2}
+ck <- names(contrasts)
+tc <- group_contrasts[match(ck, group_contrasts$contrast), ]
+body <- data.frame(Contrast = paste0("   ", gsub(" - ", " \u2212 ", ck)),
+                   d  = f0b(tc$diff_dR2, 3),
+                   ci = paste0("[", f0b(tc$CI_lower, 3), ", ", f0b(tc$CI_upper, 3), "]"),
+                   p  = fmtp(tc$p_boot), row.names = NULL)
+is_focus <- grepl("Orthographic", ck)
+tA2 <- rbind(blank_row(body, "Scoring Type"), body[!is_focus, ],
+             blank_row(body, "Linguistic Focus"), body[is_focus, ])
+ftA2 <- flextable(tA2)
+ftA2 <- set_header_labels(ftA2, Contrast = "Contrast", d = "\u0394R\u00b2 Difference",
+                          ci = "95% CI", p = "p")
+ftA2 <- italic(ftA2, j = "p", part = "header")
+ftA2 <- italic(ftA2, i = c(1, sum(!is_focus) + 2), j = 1, part = "body")
+apa_ft(ftA2, ncols = ncol(tA2))
+```
+
+*Note.* *N* = 226. Δ*R*² Difference = Δ*R*² of the first composite minus Δ*R*² of the second (Table A1). IS = Invented Spelling. 95% CIs and two-sided *p* values are from a paired bootstrap with `r format(B, big.mark = ",")` resamples of students (seed = 2026); a CI that includes 0 indicates no significant difference.
+
+## Session information
+
+```{r session}
+sessionInfo()
+```

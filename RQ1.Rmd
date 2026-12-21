@@ -1,5 +1,6 @@
 ---
 title: "RQ1 Results: Descriptive Statistics, Correlations, and Distributions"
+subtitle: "N = 226"
 output:
   pdf_document:
     latex_engine: xelatex
@@ -9,7 +10,6 @@ header-includes:
   - \usepackage{fvextra}
   - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
 ---
-
 ```{r setup, include = FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 
@@ -23,24 +23,23 @@ library(officer)
 ```{r import-data}
 path <- "/Users/moonys/Documents/GitHub/korean-english-spelling-scoring"
 
-df <- as.data.frame(read_excel(file.path(path, "data", "korean-english-spelling-deidentified.xlsx"),
-                                sheet = "N=227 Data"))
+df <- as.data.frame(read_excel(file.path(path, "data", "korean-english-spelling-deidentified-rawSum.xlsx")))
 ```
 
 ```{r data-org}
 # ---- Variables ----
 score_vars <- c("HDO_COR", "HDP_PP",                     # HD: human dichotomous
                 "HCO_LS", "HCP_SS", "HCP_IS",            # HC: human continuous
-                "CCO_DL_N_R", "CCO_CS", "CCP_ED_N_R")    # CC: computer continuous
+                "CCO_DL", "CCO_CS", "CCP_ED")    # CC: computer continuous
 
-other_vars <- c("VOC", "RC", "Writing", "DEC_PW")
+other_vars <- c("VOC", "RC", "DEC_PW")
 
 all_vars   <- c(score_vars, other_vars)
 
 var_labels <- c(
-  CCO_DL_N_R = "Damerau\u2013Levenshtein",
+  CCO_DL = "Damerau\u2013Levenshtein",
   CCO_CS     = "Cosine Similarity",
-  CCP_ED_N_R = "Editex",
+  CCP_ED = "Editex",
   HCO_LS     = "Letter Sequence",
   HCP_SS     = "Sound Spelling",
   HCP_IS     = "Invented Spelling",
@@ -48,14 +47,40 @@ var_labels <- c(
   HDP_PP     = "Phonological Plausibility",
   VOC        = "Vocabulary",
   RC         = "Reading Comprehension",
-  Writing    = "Writing Fluency",
   DEC_PW     = "Pseudoword Decoding"
 )
 
-var_type <- c(CCO_DL_N_R = "CC", CCO_CS = "CC", CCP_ED_N_R = "CC",
+var_type <- c(CCO_DL = "CC", CCO_CS = "CC", CCP_ED = "CC",
               HCO_LS = "HC", HCP_SS = "HC", HCP_IS = "HC",
               HDO_COR = "HD", HDP_PP = "HD",
-              VOC = "Other", RC = "Other", Writing = "Other", DEC_PW = "Other")
+              VOC = "Other", RC = "Other", DEC_PW = "Other")
+
+# ---- Possible maximum scores ----
+n_items <- 19
+
+possible_max <- c(
+  # Human dichotomous: 0/1 per item
+  HDO_COR = n_items * 1,   # Correctness: 19 items x 1 = 19
+  HDP_PP  = n_items * 1,   # Phonological plausibility: 19 items x 1 = 19
+
+  # Human continuous
+  HCO_LS  = 124,           # Letter sequence: each target allows (letters + 1) points
+                           #   (first letter + last letter + each adjacent pair);
+                           #   summed over the 19 targets = 105 letters + 19 = 124
+  HCP_SS  = 86,            # Sound spelling: 1 point per phoneme;
+                           #   total phonemes across the 19 targets = 86
+  HCP_IS  = n_items * 6,   # Invented spelling: 0-6 per item; 19 x 6 = 114
+
+  # Computer continuous (item scores summed across 19 items)
+  CCO_DL  = NA,            # Damerau-Levenshtein: raw edit counts, no fixed maximum
+  CCO_CS  = n_items * 1,   # Cosine similarity (bigram): 0-1 per item; 19 x 1 = 19
+  CCP_ED  = NA,            # Editex: raw weighted costs, no fixed maximum
+
+  # Other measures: number of items administered (1 point each)
+  VOC     = 100,           # PPVT-4: first 100 items
+  RC      = 20,            # TORC-4 Sentence Completion: first 20 items
+  DEC_PW  = 26             # WRMT-III Word Attack: 26 items
+)
 ```
 
 ```{r table1-desc-stats}
@@ -83,32 +108,50 @@ table1 <- data.frame(
 
 num_cols <- sapply(table1, is.numeric)
 table1[num_cols] <- round(table1[num_cols], 2)
-
-print(table1)
 ```
 
-```{r table2-correlation}
-# ---- Table 2: Pearson correlations (pairwise deletion) ----
 
-# one of the entries for letter sequence is "N" 
-df$HCO_LS[df$HCO_LS == "N"] <- NA
-df$HCO_LS <- as.numeric(df$HCO_LS)
+```{r reverse-coding}
+# ---- Reverse DL and Editex so higher = better spelling ----
+df$CCO_DL_R <- -1 * df$CCO_DL
+df$CCP_ED_R <- -1 * df$CCP_ED
 
-ct <- corr.test(df[all_vars], use = "pairwise", method = "pearson", adjust = "none")
+score_vars_r <- c("HDO_COR", "HDP_PP", "HCO_LS", "HCP_SS", "HCP_IS",
+                  "CCO_DL_R", "CCO_CS", "CCP_ED_R")
+all_vars_r   <- c(score_vars_r, other_vars)
 
-fmt_r <- function(r) sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))
+var_labels_r <- c(
+  CCO_DL_R = "Damerau\u2013Levenshtein (reversed)",
+  CCO_CS     = "Cosine Similarity",
+  CCP_ED_R = "Editex (reversed)",
+  HCO_LS     = "Letter Sequence",
+  HCP_SS     = "Sound Spelling",
+  HCP_IS     = "Invented Spelling",
+  HDO_COR    = "Correctness",
+  HDP_PP     = "Phonological Plausibility",
+  VOC        = "Vocabulary",
+  RC         = "Reading Comprehension",
+  DEC_PW     = "Pseudoword Decoding"
+)
+```
+
+
+```{r}
+# ---- Table 2: Pearson correlations ----
+ct <- corr.test(df[all_vars_r], use = "pairwise", method = "pearson", adjust = "none")
+fmt_r  <- function(r) sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))
 table2 <- matrix(fmt_r(ct$r), nrow(ct$r))
 table2[upper.tri(table2)] <- ""
 diag(table2) <- "\u2014"
-table2 <- data.frame(variable = paste0(seq_along(all_vars), ". ", var_labels[all_vars]),
+table2 <- data.frame(variable = paste0(seq_along(all_vars_r), ". ", var_labels_r[all_vars_r]),
                      table2, check.names = FALSE)
-names(table2)[-1] <- seq_along(all_vars)
+names(table2)[-1] <- seq_along(all_vars_r)
+max(ct$p)
 
 # ---- APA formatting helpers ----
 fmt_num <- function(x, d = 2) formatC(x, format = "f", digits = d)
-mns <- function(x) gsub("-", "\u2212", x)
-
-apa_ft <- function(ft, ncols, size = 10) {
+mns     <- function(x) gsub("-", "\u2212", x)
+apa_ft <- function(ft, ncols, size = 10, width = 6.5) {
   ft <- font(ft, fontname = "Times New Roman", part = "all")
   ft <- fontsize(ft, size = size, part = "all")
   ft <- border_remove(ft)
@@ -119,24 +162,23 @@ apa_ft <- function(ft, ncols, size = 10) {
   ft <- align(ft, j = 2:ncols, align = "center", part = "all")
   ft <- padding(ft, padding.top = 1, padding.bottom = 1, part = "all")
   ft <- autofit(ft)
-  fit_to_width(ft, max_width = 6.5)
+  fit_to_width(ft, max_width = width)
 }
-
-print(table2)
 ```
+
 
 **Table 1**
 
 *Descriptive Statistics for the Spelling Scoring Methods and Other Measures*
 
 ```{r table1}
-dec <- 2
-fr  <- function(x) ifelse(x == round(x), sprintf("%.0f", x), sprintf("%.2f", x))
+fr <- function(x) ifelse(x == round(x), sprintf("%.0f", x), sprintf("%.2f", x))
 t1 <- data.frame(
-  Variable = paste0(table1$variable, " (", table1$type, ")"),
-  n        = table1$n,
-  M        = mapply(fmt_num, table1$M,  dec),
-  SD       = mapply(fmt_num, table1$SD, dec),
+  Variable = ifelse(table1$type == "Other", table1$variable,
+                    paste0(table1$variable, " (", table1$type, ")")),
+  #n        = table1$n,
+  M        = fmt_num(table1$M),
+  SD       = fmt_num(table1$SD),
   Observed = paste0(fr(table1$min), "\u2013", fr(table1$max)),
   Possible = ifelse(is.na(table1$possible_max), "\u2014", paste0("0\u2013", table1$possible_max)),
   Skew     = mns(fmt_num(table1$skewness)),
@@ -144,15 +186,14 @@ t1 <- data.frame(
   Zero     = fmt_num(table1$pct_at_0, 1),
   row.names = NULL
 )
-t1$Variable <- sub(" \\(Other\\)$", "", t1$Variable)
 ft1 <- flextable(t1)
 ft1 <- set_header_labels(ft1, Observed = "Observed range", Possible = "Possible range",
                          Skew = "Skewness", Kurt = "Kurtosis", Zero = "% at 0")
-ft1 <- italic(ft1, j = c("n", "M", "SD"), part = "header")
+ft1 <- italic(ft1, j = c("M", "SD"), part = "header")
 apa_ft(ft1, ncols = ncol(t1), size = 9)
 ```
 
-*Note.* *N* = 227; Writing Fluency was available for *n* = 160. CC = computer continuous; HC = human continuous; HD = human dichotomous. Skewness and excess kurtosis are bias-corrected (type 2; 0 = normal). Computer scores were min–max normalized (0–1); Damerau–Levenshtein and Editex were reverse-coded (1 − *x*). Writing Fluency has no fixed maximum.
+*Note.* *N* = 226. CC = computer continuous; HC = human continuous; HD = human dichotomous. Skewness and excess kurtosis are bias-corrected (type 2; 0 = normal). Computer scores are sums over the 19 items: Damerau–Levenshtein and Editex are sums of raw item distances (higher values indicate less accurate spelling; no fixed maximum), and Cosine Similarity is the sum of item letter-bigram cosines (0–19). For items with more than one accepted spelling, each response was compared with the closest accepted spelling; single-letter responses were scored with a bigram cosine of 0.
 
 \newpage
 
@@ -164,40 +205,103 @@ apa_ft(ft1, ncols = ncol(t1), size = 9)
 t2 <- table2
 t2[-1] <- lapply(t2[-1], mns)
 names(t2)[1] <- "Variable"
-ft2 <- flextable(t2)
-apa_ft(ft2, ncols = ncol(t2), size = 7.5)
+apa_ft(flextable(t2), ncols = ncol(t2), size = 8)
 ```
 
-*Note.* Pairwise deletion: *n* = 160 for correlations involving Writing Fluency, 227 otherwise. All correlations were significant at *p* < .001.
+*Note.* *N* = 226. Damerau–Levenshtein and Editex were reverse-coded (−1 × raw-sum distance) so that higher values indicate more accurate spelling. `r if (max(ct$p) < .001) "All correlations were significant at *p* < .001." else "Not all correlations were significant at *p* < .001; see the correlation output."`
 
 \newpage
+
+
+```{r figure1-data}
+# ---- Figure 1: data prep ----
+type_order <- c("HD", "HC", "CC")
+type_title <- c(HD = "HUMAN-SCORED (Dichotomous)",
+                HC = "HUMAN-SCORED (Continuous)",
+                CC = "COMPUTER-SCORED")
+dark  <- c(HD = "#6e6e6e", HC = "#4f7f45", CC = "#3f5b8c")
+light <- c(HD = "#e6e6e6", HC = "#e0eed9", CC = "#dfe6f3")
+
+# Lookups for the reversed variable names
+var_type_r <- c(HDO_COR = "HD", HDP_PP = "HD",
+                HCO_LS = "HC", HCP_SS = "HC", HCP_IS = "HC",
+                CCO_DL_R = "CC", CCO_CS = "CC", CCP_ED_R = "CC")
+var_focus_r <- c(HDO_COR = "Orthographic", HDP_PP = "Phonological",
+                 HCO_LS = "Orthographic", HCP_SS = "Phonological", HCP_IS = "Phonological",
+                 CCO_DL_R = "Orthographic", CCO_CS = "Orthographic", CCP_ED_R = "Phonological")
+reversed <- c("CCO_DL_R", "CCP_ED_R")   # marked with a dagger
+
+# Standardized scores in long format (reversed DL and Editex)
+z <- as.data.frame(scale(df[score_vars_r]))
+z_long <- stack(z)
+names(z_long) <- c("z", "variable")
+z_long <- z_long[!is.na(z_long$z), ]
+z_long$variable <- factor(z_long$variable, levels = score_vars_r)
+z_long$type     <- var_type_r[as.character(z_long$variable)]
+z_long$panel    <- factor(type_title[z_long$type], levels = type_title[type_order])
+
+# Medians (white lines)
+med <- aggregate(z ~ variable, data = z_long, FUN = median)
+med$type  <- var_type_r[as.character(med$variable)]
+med$panel <- factor(type_title[med$type], levels = type_title[type_order])
+
+# x-axis labels: method name and linguistic focus
+lab_name <- c(HDO_COR = "Correctness", HDP_PP = "Phonological\nPlausibility",
+              HCO_LS = "Letter\nSequence", HCP_SS = "Sound\nSpelling", HCP_IS = "Invented\nSpelling",
+              CCO_DL_R = "Damerau\u2013\nLevenshtein", CCO_CS = "Cosine\nSimilarity", CCP_ED_R = "Editex")
+xl <- data.frame(variable = factor(score_vars_r, levels = score_vars_r),
+                 type  = var_type_r[score_vars_r],
+                 name  = paste0(lab_name[score_vars_r], ifelse(score_vars_r %in% reversed, "\u2020", "")),
+                 focus = var_focus_r[score_vars_r])
+xl$panel <- factor(type_title[xl$type], levels = type_title[type_order])
+
+# Brackets and titles under each panel
+k_per <- as.numeric(table(var_type_r[score_vars_r])[type_order])
+brk <- data.frame(panel = factor(type_title[type_order], levels = type_title[type_order]),
+                  type = type_order, x1 = 0.6, x2 = k_per + 0.4, lab = type_title[type_order])
+y_name <- -4.9; y_focus <- -5.8; y_brk <- -6.35; y_title <- -6.85
+```
+
+```{r figure1-make}
+# ---- Figure 1: build the plot ----
+fig1 <- ggplot(z_long, aes(x = variable, y = z)) +
+  geom_hline(yintercept = seq(-4, 4, 2), color = "grey85", linetype = "dashed", linewidth = 0.3) +
+  geom_vline(xintercept = -Inf, color = "grey25", linewidth = 0.5) +
+  geom_violin(aes(fill = type, color = type), trim = TRUE, width = 0.8, linewidth = 0.4) +
+  geom_boxplot(aes(fill = paste0(type, "_box"), color = type), width = 0.16,
+               outlier.shape = NA, linewidth = 0.4) +
+  geom_errorbar(data = med, aes(x = variable, ymin = z, ymax = z), inherit.aes = FALSE,
+                width = 0.16, color = "white", linewidth = 0.8) +
+  geom_text(data = xl, aes(x = variable, y = y_name, label = name), inherit.aes = FALSE,
+            vjust = 1, size = 3.1, fontface = "bold", lineheight = 0.9) +
+  geom_text(data = xl, aes(x = variable, y = y_focus, label = focus, color = type), inherit.aes = FALSE,
+            vjust = 1, size = 2.8, fontface = "italic") +
+  geom_segment(data = brk, aes(x = x1, xend = x2, y = y_brk, yend = y_brk, color = type), inherit.aes = FALSE) +
+  geom_segment(data = brk, aes(x = x1, xend = x1, y = y_brk, yend = y_brk + 0.2, color = type), inherit.aes = FALSE) +
+  geom_segment(data = brk, aes(x = x2, xend = x2, y = y_brk, yend = y_brk + 0.2, color = type), inherit.aes = FALSE) +
+  geom_text(data = brk, aes(x = (x1 + x2) / 2, y = y_title, label = lab, color = type),
+            inherit.aes = FALSE, vjust = 1, size = 3.1, fontface = "bold") +
+  facet_grid(. ~ panel, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = c(light, setNames(dark, paste0(names(dark), "_box"))), guide = "none") +
+  scale_color_manual(values = dark, guide = "none") +
+  scale_y_continuous(breaks = seq(-4, 4, 2), labels = function(b) gsub("-", "\u2212", b)) +
+  coord_cartesian(ylim = c(-4.5, 4.5), clip = "off") +
+  labs(x = NULL, y = "Standardized score (z)") +
+  theme_classic(base_size = 11) +
+  theme(strip.text = element_blank(), strip.background = element_blank(),
+        axis.line.x = element_blank(), axis.ticks.x = element_blank(), axis.text.x = element_blank(),
+        panel.spacing = unit(1.4, "lines"),
+        plot.margin = margin(8, 10, 95, 8))
+```
 
 **Figure 1**
 
 *Distributions of Standardized Scores for the Eight Spelling Scoring Methods*
-
-```{r figure1, fig.width = 7.5, fig.height = 5, out.width = "100%", dev = "png", dpi = 300}
-z <- as.data.frame(scale(df[score_vars]))
-z_long <- stack(z)
-names(z_long) <- c("z", "variable")
-z_long$variable <- factor(z_long$variable, levels = score_vars)
-z_long$type     <- factor(var_type[as.character(z_long$variable)], levels = c("CC", "HC", "HD"))
-
-ggplot(z_long, aes(x = variable, y = z, fill = type)) +
-  geom_violin(trim = TRUE, alpha = 0.6, color = "grey30") +
-  geom_boxplot(width = 0.12, fill = "white", outlier.shape = NA) +
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 2, fill = "black") +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
-  scale_fill_manual(values = c(CC = "#66c2a5", HC = "#fc8d62", HD = "#8da0cb"),
-                    labels = c("Computer continuous", "Human continuous", "Human dichotomous")) +
-  scale_x_discrete(labels = var_labels) +
-  labs(x = NULL, y = "Standardized score (z)", fill = NULL) +
-  theme_classic(base_size = 12) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1, color = "black"),
-        legend.position = "top")
+```{r figure1-print, fig.width = 10, fig.height = 5.2, out.width = "100%", dev = "png", dpi = 300}
+fig1
 ```
+*Note.* Scores were standardized for display. Violins show kernel densities; boxes show the interquartile range, and white lines the median. † Reverse-coded (−1 × raw distance) so that higher values indicate more accurate spelling.
 
-*Note.* Scores were standardized for display only. Boxes show the median and interquartile range; diamonds show the mean; the dashed line marks the sample mean (*z* = 0).
 
 ## Session information
 
