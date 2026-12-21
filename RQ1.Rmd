@@ -1,14 +1,15 @@
 ---
-title: "RQ1 Results: Descriptive Statistics, Correlations, and Distributions"
-subtitle: "N = 226"
+title: 'RQ1 Results: Descriptive Statistics, Correlations, and Distributions'
+subtitle: N = 226
 output:
+  word_document: default
   pdf_document:
     latex_engine: xelatex
 mainfont: Times New Roman
 geometry: margin=1in
 header-includes:
-  - \usepackage{fvextra}
-  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+- \usepackage{fvextra}
+- \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
 ---
 ```{r setup, include = FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)

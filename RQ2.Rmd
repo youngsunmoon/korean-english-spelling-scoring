@@ -1,14 +1,16 @@
 ---
-title: "RQ2 Results: Hierarchical Regression Predicting Reading Comprehension Beyond Vocabulary"
-subtitle: "N = 226"
+title: 'RQ2 Results: Hierarchical Regression Predicting Reading Comprehension Beyond
+  Vocabulary'
+subtitle: N = 226
 output:
+  word_document: default
   pdf_document:
     latex_engine: xelatex
 mainfont: Times New Roman
 geometry: margin=1in
 header-includes:
-  - \usepackage{fvextra}
-  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+- \usepackage{fvextra}
+- \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
 ---
 
 ```{r setup, include = FALSE}
@@ -17,7 +19,6 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 library(readxl)
 library(flextable)
 library(officer)
-library(sandwich)
 ```
 
 ```{r install, eval = FALSE}
@@ -98,33 +99,18 @@ nrow(dat)
 # ---- Hierarchical regression: Step 1 = VOC, Step 2 = VOC + predictor ----
 hier_reg <- function(d, y, x) {
   d   <- d[, c(y, control, x)]
-  dz  <- as.data.frame(scale(d))
   m1  <- lm(reformulate(control, y), data = d)
   m2  <- lm(reformulate(c(control, x), y), data = d)
-  m2z <- lm(reformulate(c(control, x), y), data = dz)
-  s1 <- summary(m1); s2 <- summary(m2)
-  fc <- anova(m1, m2)
-  ci <- confint(m2)[x, ]
-  r_vx <- cor(d[[control]], d[[x]])
-  aux <- lm(resid(m2)^2 ~ d[[control]] + d[[x]])       # Breusch-Pagan
-  bp  <- nrow(d) * summary(aux)$r.squared
-  cook <- cooks.distance(m2)
-  se_hc3 <- sqrt(diag(vcovHC(m2, type = "HC3")))[x]   # heteroscedasticity-consistent SE
-  t_hc3  <- coef(m2)[x] / se_hc3
+  m2z <- lm(reformulate(c(control, x), y), data = as.data.frame(scale(d)))  # standardized beta
+  fc  <- anova(m1, m2)                                                      # F change test
   data.frame(
-    predictor = x, n = nrow(d),
-    R2_step1 = s1$r.squared, R2_step2 = s2$r.squared, adjR2_step2 = s2$adj.r.squared,
-    dR2 = s2$r.squared - s1$r.squared,
-    F_change = fc$F[2], df1 = fc$Df[2], df2 = fc$Res.Df[2], p_change = fc$`Pr(>F)`[2],
-    f2 = (s2$r.squared - s1$r.squared) / (1 - s2$r.squared),
-    B = coef(m2)[x], SE = s2$coefficients[x, "Std. Error"],
-    B_CI_lower = ci[1], B_CI_upper = ci[2],
-    beta = coef(m2z)[x], t = s2$coefficients[x, "t value"], p = s2$coefficients[x, "Pr(>|t|)"],
-    SE_HC3 = se_hc3, p_HC3 = 2 * pt(-abs(t_hc3), df = m2$df.residual),
-    beta_VOC_step2 = coef(m2z)[control], p_VOC_step2 = s2$coefficients[control, "Pr(>|t|)"],
-    VIF = 1 / (1 - r_vx^2), resid_SW_p = shapiro.test(resid(m2))$p.value,
-    BP_p = pchisq(bp, df = 2, lower.tail = FALSE),
-    max_cook = max(cook), n_cook_gt_4n = sum(cook > 4 / nrow(d)),
+    predictor = x,
+    beta      = coef(m2z)[x],
+    dR2       = summary(m2)$r.squared - summary(m1)$r.squared,
+    F_change  = fc$F[2],
+    df1       = fc$Df[2],
+    df2       = fc$Res.Df[2],
+    p_change  = fc$`Pr(>F)`[2],
     row.names = NULL
   )
 }
@@ -133,13 +119,15 @@ round_df <- function(df, d = 3) { num <- sapply(df, is.numeric); df[num] <- roun
 
 ```{r models}
 # ---- Step 1 model (Vocabulary only) ----
-m_s1  <- lm(RC ~ VOC, data = dat)
-m_s1z <- lm(RC ~ VOC, data = as.data.frame(scale(dat[, c("RC", "VOC")])))
+m_s1  <- lm(reformulate(control, outcome), data = dat)
+m_s1z <- lm(reformulate(control, outcome), data = as.data.frame(scale(dat[, c(outcome, control)])))
 s     <- summary(m_s1)
-step1 <- data.frame(n = nrow(dat), R2 = s$r.squared,
-                    F = s$fstatistic[1], df1 = s$fstatistic[2], df2 = s$fstatistic[3],
-                    p = pf(s$fstatistic[1], s$fstatistic[2], s$fstatistic[3], lower.tail = FALSE),
-                    beta_VOC = coef(m_s1z)["VOC"], row.names = NULL)
+step1 <- data.frame(R2       = s$r.squared,
+                    F        = s$fstatistic[1],
+                    df2      = s$fstatistic[3],
+                    p        = pf(s$fstatistic[1], s$fstatistic[2], s$fstatistic[3], lower.tail = FALSE),
+                    beta_VOC = coef(m_s1z)[control],
+                    row.names = NULL)
 
 # ---- Table 3: each scoring method in a separate model ----
 indiv <- do.call(rbind, lapply(score_vars, function(x) hier_reg(dat, outcome, x)))
@@ -148,7 +136,7 @@ indiv <- do.call(rbind, lapply(score_vars, function(x) hier_reg(dat, outcome, x)
 grouped <- do.call(rbind, lapply(names(groups), function(g) hier_reg(dat, outcome, g)))
 ```
 
-```{r bootstrap, cache = TRUE}
+```{r bootstrap, cache = TRUE, cache.extra = digest::digest(dat)}
 # ---- Table A2: paired bootstrap of Delta R2 differences between composites ----
 set.seed(2026)
 B <- 5000
