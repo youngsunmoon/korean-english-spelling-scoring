@@ -1,0 +1,521 @@
+---
+title: 'RQ3 Results: Scoring Methods and Reading Comprehension by Decoding Group'
+subtitle: N = 226
+output:
+  word_document: default
+  pdf_document:
+    latex_engine: xelatex
+mainfont: Times New Roman
+geometry: margin=1in
+header-includes:
+- \usepackage{fvextra}
+- \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+
+library(readxl)
+library(ggplot2)
+library(sandwich)
+library(flextable)
+library(officer)
+```
+
+```{r install, eval = FALSE}
+# Run once in the Console if any package is missing (not run when knitting)
+install.packages(c("readxl", "ggplot2", "sandwich", "flextable", "officer", "rmarkdown", "tinytex"))
+```
+
+```{r import-data}
+path <- "/Users/moonys/Documents/GitHub/korean-english-spelling-scoring"
+
+df <- as.data.frame(read_excel(file.path(path, "data", "korean-english-spelling-deidentified-rawSum.xlsx")))
+```
+
+
+```{r data-org}
+# ---- Variables ----
+score_vars_raw <- c("HDO_COR", "HDP_PP",              # HD: human dichotomous
+                    "HCO_LS", "HCP_SS", "HCP_IS",     # HC: human continuous
+                    "CCO_DL", "CCO_CS", "CCP_ED")     # CC: computer continuous
+outcome <- "RC"
+control <- "VOC"
+decoder <- "DEC_PW"
+
+# Make sure all analysis variables are numeric 
+num_vars <- c(score_vars_raw, outcome, control, decoder)
+df[num_vars] <- lapply(df[num_vars], function(x) suppressWarnings(as.numeric(as.character(x))))
+stopifnot(all(sapply(df[num_vars], is.numeric)))
+```
+
+```{r decoding-cutoff}
+# ---- Decoding group cutoff: 25th percentile of pseudoword decoding ----
+# Low decoders = students at or below the 25th percentile (bottom quartile)
+q25    <- as.numeric(quantile(df[[decoder]], probs = .25, na.rm = TRUE, type = 7))
+cutoff <- floor(q25)
+
+q25      # 25th percentile of decoding
+cutoff   # raw-score cutoff used to define low decoders (expected: 12)
+
+# Resulting group sizes and the share of students classified as low decoders
+table(low_decoder = df[[decoder]] <= cutoff)
+round(100 * mean(df[[decoder]] <= cutoff, na.rm = TRUE), 1)
+```
+```{r reverse-coding}
+# ---- Reverse DL and Editex so higher = better spelling ----
+# DL and Editex are sums of raw item distances (higher = more errors)
+df$CCO_DL_R <- -1 * df$CCO_DL
+df$CCP_ED_R <- -1 * df$CCP_ED
+
+score_vars <- c("HDO_COR", "HDP_PP",              # HD
+                "HCO_LS", "HCP_SS", "HCP_IS",     # HC
+                "CCO_DL_R", "CCO_CS", "CCP_ED_R") # CC
+```
+
+
+```{r labels-groups}
+# ---- Labels, scoring types, composites, and interaction tests ----
+group_names <- c(High = "Proficient Decoders (Q2\u2013Q4)", Low = "Low Decoders (Q1)")
+
+ind_labels <- c(
+  HDO_COR  = "Correctness",
+  HDP_PP   = "Phonological Plausibility",
+  HCO_LS   = "Letter Sequence",
+  HCP_SS   = "Sound Spelling",
+  HCP_IS   = "Invented Spelling",
+  CCO_DL_R = "Damerau\u2013Levenshtein",
+  CCO_CS   = "Cosine Similarity",
+  CCP_ED_R = "Editex"
+)
+type_of <- c(HDO_COR = "HD", HDP_PP = "HD", HCO_LS = "HC", HCP_SS = "HC", HCP_IS = "HC",
+             CCO_DL_R = "CC", CCO_CS = "CC", CCP_ED_R = "CC")
+O_ind      <- c("HDO_COR", "HCO_LS", "CCO_DL_R", "CCO_CS")
+P_IS_ind   <- c("HDP_PP", "HCP_SS", "HCP_IS", "CCP_ED_R")
+P_noIS_ind <- c("HDP_PP", "HCP_SS", "CCP_ED_R")
+
+groups <- list(
+  HD     = c("HDO_COR", "HDP_PP"),
+  HC     = c("HCO_LS", "HCP_SS", "HCP_IS"),
+  CC     = c("CCO_DL_R", "CCO_CS", "CCP_ED_R"),
+  O      = O_ind,
+  P_IS   = P_IS_ind,
+  P_noIS = P_noIS_ind
+)
+group_labels <- c(HD = "Human Dichotomous", HC = "Human Continuous",
+                  CC = "Computer Continuous", O = "Orthographic",
+                  P_IS = "Phonological, incl. IS", P_noIS = "Phonological, excl. IS")
+
+# Three-way interaction test names
+test_all   <- "All Eight Methods"
+test_type  <- "Scoring Type (HD, HC, CC)"
+test_fIS   <- "Linguistic Focus: O vs. P (incl. IS)"
+test_fnoIS <- "Linguistic Focus: O vs. P (excl. IS)"
+
+method_sets <- setNames(list(c("HD", "HC", "CC"), c("O", "P_IS"), c("O", "P_noIS")),
+                        c(test_type, test_fIS, test_fnoIS))
+```
+
+```{r analysis-data}
+# ---- Analysis data set: decoding groups, composites, z scores ----
+need <- c("ID", outcome, control, decoder, score_vars)
+stopifnot(all(need %in% names(df)), !anyDuplicated(df$ID), !anyNA(df[need]))
+dat <- df[, need]
+
+dat$group <- factor(ifelse(dat[[decoder]] <= cutoff, "Low", "High"), levels = c("High", "Low"))
+
+for (g in names(groups)) dat[[g]] <- as.numeric(scale(rowMeans(scale(dat[, groups[[g]]]))))
+for (v in score_vars)    dat[[paste0("z_", v)]] <- as.numeric(scale(dat[[v]]))
+
+table(dat$group)
+```
+
+```{r table4-zero}
+# ---- Table 4: zero scores + Fisher's exact test ----
+zero_labels <- c(HDO_COR = "Correctness", HDP_PP = "Phonological Plausibility")
+table4 <- do.call(rbind, lapply(names(zero_labels), function(v) {
+  out <- do.call(rbind, lapply(levels(dat$group), function(gr) {
+    x <- dat[[v]][dat$group == gr]
+    data.frame(score = zero_labels[v], group = group_names[gr], n = length(x),
+               n_zero = sum(x == 0), pct_zero = 100 * mean(x == 0), row.names = NULL)
+  }))
+  out$fisher_p <- fisher.test(table(dat$group, dat[[v]] == 0))$p.value
+  out
+}))
+```
+
+```{r group-regressions}
+# ---- Group-specific regressions: Table 5 (composites), Table A3 (individual) ----
+reg_group <- function(gr, preds) {
+  s  <- dat[dat$group == gr, ]
+  m_null <- lm(reformulate("1", outcome), data = s) # intercept-only model
+  m0 <- lm(reformulate(control, outcome), data = s) # vocab only
+  step1 <- data.frame(group = gr, n = nrow(s), predictor = "VOC",
+                      R2_alone = NA, p_alone = NA,
+                      R2_voc = summary(m0)$r.squared, p_voc = anova(m_null, m0)[2, "Pr(>F)"],
+                      dR2 = NA, F_change = NA, p_change = NA)
+  rows <- lapply(preds, function(g) {
+    ma <- lm(reformulate(g, outcome), data = s) # RC ~ spelling
+    m2 <- lm(reformulate(c(control, g), outcome), data = s) # RC ~ VOC + spelling
+    fc <- anova(m0, m2) # F change test
+    data.frame(group = gr, n = nrow(s), predictor = g,
+               R2_alone = summary(ma)$r.squared, p_alone = anova(m_null, ma)[2, "Pr(>F)"],
+               R2_voc = NA, p_voc = NA,
+               dR2 = summary(m2)$r.squared - summary(m0)$r.squared,
+               F_change = fc$F[2], p_change = fc[["Pr(>F)"]][2])
+  })
+  rbind(step1, do.call(rbind, rows))
+}
+run_groups <- function(preds) do.call(rbind, lapply(levels(dat$group), function(gr) reg_group(gr, preds)))
+
+table5_long  <- run_groups(names(groups))
+tableA3_long <- run_groups(score_vars)
+
+round_df <- function(df, d = 3) { n <- sapply(df, is.numeric); df[n] <- round(df[n], d); df }
+```
+
+```{r interactions-composites}
+# ---- Table 5 three-way interactions (composites; CR1 cluster-robust Wald tests) ----
+wald_3way <- function(methods, vocab_control) {
+  L <- do.call(rbind, lapply(methods, function(g) # making data long
+    data.frame(id = dat$ID, y = dat[[outcome]], voc = dat[[control]], grp = dat$group,
+               method = g, sp = dat[[g]])))
+  L$method <- factor(L$method, levels = methods)
+  f <- if (vocab_control) y ~ (sp * grp + voc * grp) * method else y ~ sp * grp * method
+  m <- lm(f, data = L)
+  V <- vcovCL(m, cluster = ~ id, type = "HC1") # cluster SE 
+  k <- names(coef(m))
+  k <- k[grepl("sp", k) & grepl("grp", k) & grepl("method", k) & !grepl("voc", k)] # how much the low-vs-proficient slope difference for that composite differs from the reference composite
+  b <- coef(m)[k]
+  # Wald test
+  df1 <- length(k); df2 <- length(unique(L$id)) - 1
+  Fv  <- as.numeric(t(b) %*% solve(V[k, k]) %*% b) / df1
+  data.frame(vocab_control = vocab_control, df1 = df1, df2 = df2,
+             F = Fv, p = pf(Fv, df1, df2, lower.tail = FALSE))
+}
+threeway5 <- do.call(rbind, lapply(names(method_sets), function(ms)
+  do.call(rbind, lapply(c(FALSE, TRUE), function(vc) cbind(test = ms, wald_3way(method_sets[[ms]], vc))))))
+```
+
+```{r interactions-individual}
+# ---- Table A3 interaction: are the Spelling x Group slopes equal across all eight methods? ----
+# Contrast matrix: each method's coefficient minus the first method's (7 rows)
+C_all <- t(sapply(score_vars[-1], function(v)
+  setNames(as.numeric(score_vars == v) - as.numeric(score_vars == score_vars[1]), score_vars)))
+
+# Stacked model: one row per student per method (standardized scores),
+# with every term specific to each method; SEs clustered by student
+fit_stacked <- function(vocab_control) {
+  L <- do.call(rbind, lapply(score_vars, function(v)
+    data.frame(id = dat$ID, y = dat[[outcome]], voc = dat[[control]], grp = dat$group,
+               method = v, sp = dat[[paste0("z_", v)]])))
+  L$method <- factor(L$method, levels = score_vars)
+  f <- if (vocab_control) {
+    y ~ 0 + method + method:grp + method:voc + method:voc:grp + method:sp + method:sp:grp
+  } else {
+    y ~ 0 + method + method:grp + method:sp + method:sp:grp
+  }
+  m  <- lm(f, data = L)
+  V  <- vcovCL(m, cluster = ~ id, type = "HC1")
+  nm <- names(coef(m))
+  k  <- sapply(score_vars, function(v)
+    nm[grepl(paste0("method", v, ":"), nm, fixed = TRUE) & grepl("grpLow", nm) &
+       grepl("sp", nm) & !grepl("voc", nm)])
+  list(b = coef(m)[k], V = V[k, k], n_students = length(unique(L$id)))
+}
+
+# Joint Wald test
+wald_contrast <- function(fit, C) {
+  Cb  <- C %*% fit$b
+  df1 <- nrow(C); df2 <- fit$n_students - 1
+  Fv  <- as.numeric(t(Cb) %*% solve(C %*% fit$V %*% t(C)) %*% Cb) / df1
+  c(df1 = df1, df2 = df2, F = Fv, p = pf(Fv, df1, df2, lower.tail = FALSE))
+}
+fits <- list(no_voc = fit_stacked(FALSE), voc = fit_stacked(TRUE))
+threewayA3 <- do.call(rbind, lapply(c(FALSE, TRUE), function(vc) {
+  w <- wald_contrast(fits[[if (vc) "voc" else "no_voc"]], C_all)
+  data.frame(test = test_all, vocab_control = vc, df1 = w["df1"], df2 = w["df2"],
+             F = w["F"], p = w["p"], row.names = NULL)
+}))
+```
+
+```{r moderation}
+# ---- Table A4: Spelling x Group and Spelling x Decoding moderation (composites) ----
+z <- function(x) as.numeric(scale(x))
+get_int <- function(m, mod) {
+  cf <- summary(m)$coefficients
+  cf[grepl("sp", rownames(cf)) & grepl(mod, rownames(cf)), c("Estimate", "Std. Error", "Pr(>|t|)")]
+}
+s <- dat
+s$yz  <- z(s[[outcome]])
+s$voc <- z(s[[control]])
+s$dec <- z(s[[decoder]])
+
+moderation <- do.call(rbind, lapply(names(groups), function(g) {
+  s$sp <- s[[g]]
+  a <- get_int(lm(yz ~ voc * group + sp * group, data = s), "group")  # Spelling x Group
+  b <- get_int(lm(yz ~ voc * dec   + sp * dec,   data = s), "dec")    # Spelling x Decoding
+  data.frame(composite = g,
+             group_b = a[1], group_SE = a[2], group_p = a[3],
+             cont_b  = b[1], cont_SE  = b[2], cont_p  = b[3],
+             row.names = NULL)
+}))
+```
+
+```{r figure2-data}
+# ---- Figure 2: partial correlations by group (controlling for vocabulary) ----
+pcor <- function(a, b, c) cor(resid(lm(a ~ c)), resid(lm(b ~ c)))
+fig_groups <- c("HD", "HC", "CC", "O", "P_IS")
+fig_data <- do.call(rbind, lapply(fig_groups, function(g)
+  do.call(rbind, lapply(levels(dat$group), function(gr) {
+    s <- dat[dat$group == gr, ]; n <- nrow(s)
+    r <- pcor(s[[g]], s[[outcome]], s[[control]])
+    ci <- tanh(atanh(r) + c(-1, 1) * qnorm(.975) / sqrt(n - 4))
+    data.frame(composite = g, group = gr, n = n, partial_r = r, CI_lower = ci[1], CI_upper = ci[2])
+  }))))
+
+pd <- fig_data
+pd$x   <- match(pd$composite, fig_groups) + ifelse(pd$group == "High", -0.2, 0.2)
+pd$lx  <- pd$x + ifelse(pd$group == "High", -0.12, 0.12)
+pd$hj  <- ifelse(pd$group == "High", 1, 0)
+pd$lbl <- gsub("-", "\u2212", sub("^(-?)0\\.", "\\1.", sprintf("%.2f", pd$partial_r)))
+pd$group <- factor(group_names[pd$group], levels = group_names)
+x_labs <- c(HD = "Human\nDichotomous", HC = "Human\nContinuous", CC = "Computer\nContinuous",
+            O = "Orthographic", P_IS = "Phonological")
+col <- "#3b5b92"
+```
+
+```{r figure2-make}
+# ---- Figure 2: build the plot (printed below) ----
+fig2 <- ggplot(pd, aes(x = x, y = partial_r)) +
+  geom_hline(yintercept = 0, color = "grey55", linewidth = 0.4) +
+  geom_vline(xintercept = 3.5, color = "grey80", linetype = "dashed", linewidth = 0.4) +
+  geom_line(aes(group = composite), color = "grey55", linewidth = 0.6) +
+  geom_errorbar(aes(ymin = CI_lower, ymax = CI_upper), width = 0.08, color = col, linewidth = 0.5) +
+  geom_point(aes(fill = group), shape = 21, size = 2.8, color = col, stroke = 0.9) +
+  geom_text(aes(x = lx, label = lbl, hjust = hj), size = 2.8, color = "grey20") +
+  scale_fill_manual(values = setNames(c(col, "white"), group_names)) +
+  scale_x_continuous(breaks = seq_along(fig_groups), labels = x_labs[fig_groups],expand = expansion(add = 0.45)) +
+  scale_y_continuous(limits = c(-0.5, 0.6), breaks = seq(-0.4, 0.6, 0.2),
+                     labels = function(b) gsub("-", "\u2212", sub("^(-?)0\\.", "\\1.", sprintf("%.1f", b)))) +
+  labs(x = NULL, y = "Partial Correlation With Reading Comprehension\n(Controlling for Vocabulary), 95% CI", fill = NULL) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "top", axis.text.x = element_text(size = 9, color = "black"))
+```
+
+```{r apa-helpers}
+# ---- APA formatting helpers ----
+mns  <- function(x) gsub("-", "\u2212", x)
+f0b  <- function(x, d = 3) { x <- round(x, d); x[x == 0] <- 0
+  mns(sub("^(-?)0\\.", "\\1.", formatC(x, format = "f", digits = d))) }
+fmtp <- function(p) ifelse(p < .001, "< .001", sub("^0", "", sprintf("%.3f", p)))
+star <- function(p) ifelse(is.na(p), "", ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ""))))
+
+apa_ft <- function(ft, ncols, widths = NULL) {
+  ft <- font(ft, fontname = "Times New Roman", part = "all")
+  ft <- fontsize(ft, size = 10, part = "all")
+  ft <- border_remove(ft)
+  b  <- fp_border(color = "black", width = 1)
+  ft <- hline_top(ft, border = b, part = "header")
+  ft <- hline_bottom(ft, border = b, part = "header")
+  ft <- hline_bottom(ft, border = b, part = "body")
+  ft <- align(ft, j = 2:ncols, align = "center", part = "all")
+  ft <- padding(ft, padding.top = 1, padding.bottom = 1, part = "all")
+  if (is.null(widths)) { ft <- autofit(ft); return(fit_to_width(ft, max_width = 6.5)) }
+  width(ft, width = widths)
+}
+blank_row <- function(template, txt) { r <- template[1, ]; r[] <- ""; r[[1]] <- txt; r }
+```
+
+```{r format-table4}
+# ---- Table 4 ----
+t4 <- data.frame(Score = ifelse(duplicated(table4$score), "", table4$score),
+                 Group = table4$group, n = table4$n,
+                 Zeros = paste0(table4$n_zero, " (", formatC(table4$pct_zero, format = "f", digits = 1), "%)"),
+                 p = ifelse(duplicated(table4$score), "", fmtp(table4$fisher_p)), row.names = NULL)
+ft4 <- flextable(t4)
+ft4 <- set_header_labels(ft4, Zeros = "Students Scoring 0, n (%)", p = "p")
+ft4 <- italic(ft4, j = c("n", "p"), part = "header")
+ft4 <- apa_ft(ft4, ncols = 5)
+```
+
+```{r format-table5-A3}
+# ---- Table 5 (composites) / Table A3 (individual): same layout ----
+make_group_table <- function(long, tw, preds, labels, tests, label_col) {
+  cell <- function(gr, g, what) {
+    r <- long[long$group == gr & long$predictor == g, ]
+    if (what == "alone") {
+      if (g == "VOC") "\u2014" else paste0(f0b(r$R2_alone), star(r$p_alone))
+    } else {
+      if (g == "VOC") paste0("R\u00b2 = ", f0b(r$R2_voc), star(r$p_voc)) else paste0(f0b(r$dR2), star(r$p_change))
+    }
+  }
+  grp_rows <- function(gr) {
+    n_g  <- long$n[long$group == gr][1]
+    body <- do.call(rbind, lapply(c("VOC", preds), function(g)
+      data.frame(Predictor = paste0("   ", if (g == "VOC") "Step 1: Vocabulary" else labels[g]),
+                 a = cell(gr, g, "alone"), b = cell(gr, g, "beyond"))))
+    rbind(blank_row(body, paste0(group_names[gr], ", n = ", n_g)), body)
+  }
+  tw_cell <- function(ms, vc) {
+    r <- tw[tw$test == ms & tw$vocab_control == vc, ]
+    paste0("F(", r$df1, ", ", r$df2, ") = ", formatC(r$F, format = "f", digits = 2), ", p ",
+           ifelse(r$p < .001, "< .001", paste0("= ", fmtp(r$p))))
+  }
+  tw_rows <- do.call(rbind, lapply(tests, function(ms)
+    data.frame(Predictor = paste0("   ", ms), a = tw_cell(ms, FALSE), b = tw_cell(ms, TRUE))))
+  tab <- rbind(grp_rows("High"), grp_rows("Low"),
+               blank_row(tw_rows, "Spelling \u00d7 Group \u00d7 Method Interaction"), tw_rows)
+  k <- length(preds) + 2
+  hdr_rows <- c(1, k + 1, 2 * k + 1)
+  ft <- flextable(tab)
+  ft <- set_header_labels(ft, Predictor = label_col,
+                          a = "R\u00b2 (Spelling Alone)", b = "\u0394R\u00b2 (Beyond Vocabulary)")
+  ft <- add_header_row(ft, values = c("", "No Vocabulary Control", "Vocabulary Controlled"))
+  ft <- italic(ft, i = 1, part = "header")
+  ft <- italic(ft, i = hdr_rows, j = 1, part = "body")
+  ft <- hline(ft, i = 2 * k, border = fp_border(color = "black", width = 0.75), part = "body")
+  apa_ft(ft, ncols = 3, widths = c(2.6, 1.95, 1.95))
+}
+ft5  <- make_group_table(table5_long, threeway5, names(groups), group_labels,
+                         c(test_type, test_fIS, test_fnoIS), "Group / Composite")
+ftA3 <- make_group_table(tableA3_long, threewayA3, score_vars, ind_labels,
+                         test_all, "Group / Scoring Method")
+```
+
+```{r format-tableA4}
+# ---- Table A4 ----
+fb2 <- function(x) f0b(x, 2)
+tA4 <- do.call(rbind, lapply(names(groups), function(g) {
+  r <- moderation[moderation$composite == g, ]
+  data.frame(Composite = group_labels[g],
+             gb = paste0(fb2(r$group_b), " (", fb2(r$group_SE), ")"), gp = fmtp(r$group_p),
+             cb = paste0(fb2(r$cont_b),  " (", fb2(r$cont_SE),  ")"), cp = fmtp(r$cont_p),
+             row.names = NULL)
+}))
+ftA4 <- flextable(tA4)
+ftA4 <- set_header_labels(ftA4, Composite = "Composite", gb = "b (SE)", gp = "p", cb = "b (SE)", cp = "p")
+ftA4 <- add_header_row(ftA4, values = c("", "Spelling \u00d7 Group", "Spelling \u00d7 Decoding"),
+                       colwidths = c(1, 2, 2))
+ftA4 <- italic(ftA4, i = 2, j = 2:5, part = "header")
+ftA4 <- hline(ftA4, i = 1, j = 2:5, border = fp_border(color = "black", width = 0.75), part = "header")
+ftA4 <- apa_ft(ftA4, ncols = 5, widths = c(2.4, 1.0, 0.6, 1.0, 0.6))
+```
+
+```{r notes}
+# ---- Notes ----
+dist_note <- paste0("Damerau\u2013Levenshtein and Editex are raw-sum distances, reverse-coded (\u22121 \u00d7 sum) ",
+                    "so that higher values indicate more accurate spelling; Cosine Similarity is the sum of item letter-bigram cosines. ")
+grp_note  <- paste0("Low Decoders = bottom quartile of pseudoword decoding (score \u2264 ", cutoff,
+                    "); Proficient Decoders = remaining students. ")
+note4 <- paste0("N = 226. ", grp_note,
+                "p values are from Fisher's exact tests comparing the proportion of zero scores between groups.")
+note5 <- paste0("N = 226. ", grp_note,
+                "R\u00b2 (Spelling Alone) is from a model with the composite as the only predictor; \u0394R\u00b2 is the increment ",
+                "over vocabulary (Step 1). Models were estimated separately within each decoding group. Composites are the mean ",
+                "of the z scores of their member scoring methods. HD = Human Dichotomous (Correctness, Phonological ",
+                "Plausibility); HC = Human Continuous (Letter Sequence, Sound Spelling, Invented Spelling); CC = Computer Continuous ",
+                "(Damerau\u2013Levenshtein, Cosine Similarity, Editex); O = Orthographic (Correctness, Letter Sequence, ",
+                "Damerau\u2013Levenshtein, Cosine Similarity); P = Phonological (Phonological Plausibility, Sound Spelling, Editex, ",
+                "and Invented Spelling where indicated); IS = Invented Spelling. Spelling \u00d7 Group \u00d7 Method tests are joint ",
+                "Wald tests of the three-way interaction terms in a stacked model (one row per student per composite) with all terms ",
+                "interacting with method and standard errors clustered by student (CR1); denominator df = number of students \u2212 1. ",
+                "Scoring Type compares the HD, HC, and CC composites; Linguistic Focus compares the O and P composites. ",
+                "*p < .05. **p < .01. ***p < .001.")
+noteA3 <- paste0("N = 226. ", grp_note, dist_note,
+                 "R\u00b2 (Spelling Alone) is from a model with the scoring method as the only predictor; \u0394R\u00b2 is the ",
+                 "increment over vocabulary (Step 1). Models were estimated separately within each decoding group. ",
+                 "The Spelling \u00d7 Group \u00d7 Method interaction was tested with a joint Wald test of whether the ",
+                 "method-specific Spelling \u00d7 Group coefficients were equal across all eight methods, in a stacked model ",
+                 "(one row per student per method; scores standardized) with standard errors clustered by student (CR1); ",
+                 "denominator df = number of students \u2212 1. HD = Human Dichotomous; HC = Human Continuous; ",
+                 "CC = Computer Continuous. *p < .05. **p < .01. ***p < .001.")
+noteA4 <- paste0("N = 226. Each model was a separate regression with one composite as the spelling predictor. ",
+                 "Spelling \u00d7 Group models included vocabulary, decoding group, the composite, and the Vocabulary \u00d7 Group ",
+                 "and Composite \u00d7 Group interactions; b is the difference in the composite slope for Low Decoders (Q1; ",
+                 "pseudoword decoding \u2264 ", cutoff, ") relative to Proficient Decoders (Q2\u2013Q4). Spelling \u00d7 Decoding ",
+                 "models replaced group with pseudoword decoding as a continuous moderator; b is the change in the composite slope ",
+                 "per 1 SD of decoding. Reading comprehension, vocabulary, and decoding were standardized; composites are the ",
+                 "restandardized mean of the z scores of their member scoring methods. IS = Invented Spelling.")
+noteF2 <- paste0("Partial correlations between each composite and reading comprehension, controlling for vocabulary, ",
+                 "estimated separately for Proficient Decoders (n = ", sum(dat$group == "High"), ") and Low Decoders (n = ",
+                 sum(dat$group == "Low"), "). Error bars are 95% CIs based on Fisher's z transformation. ",
+                 "IS = Invented Spelling.")
+note_md <- function(x) cat("*Note.*", gsub("*", "\\*", x, fixed = TRUE))
+```
+
+\newpage
+
+**Table 4**
+
+*Students Scoring Zero on the Dichotomous Scoring Methods by Decoding Group*
+
+```{r table4}
+ft4
+```
+
+```{r note4, echo = FALSE, results = "asis"}
+note_md(note4)
+```
+
+\newpage
+
+**Table 5**
+
+*Variance in Reading Comprehension Explained by Grouped Spelling Scoring Methods, With and Without Controlling for Vocabulary, by Decoding Group*
+
+```{r table5}
+ft5
+```
+
+```{r note5, echo = FALSE, results = "asis"}
+note_md(note5)
+```
+
+\newpage
+
+**Figure 2**
+
+*Partial Correlations of Grouped Scoring Methods With Reading Comprehension by Decoding Group*
+
+```{r figure2, fig.width = 7.5, fig.height = 4.8, out.width = "100%", dev = "png", dpi = 300}
+fig2
+```
+
+```{r noteF2, echo = FALSE, results = "asis"}
+note_md(noteF2)
+```
+
+\newpage
+
+**Table A3**
+
+*Variance in Reading Comprehension Explained by Individual Spelling Scoring Methods, With and Without Controlling for Vocabulary, by Decoding Group*
+
+```{r tableA3}
+ftA3
+```
+
+```{r noteA3, echo = FALSE, results = "asis"}
+note_md(noteA3)
+```
+
+\newpage
+
+**Table A4**
+
+*Moderation of the Unique Spelling–Reading Comprehension Association (Controlling for Vocabulary) by Decoding Level*
+
+```{r tableA4}
+ftA4
+```
+
+```{r noteA4, echo = FALSE, results = "asis"}
+note_md(noteA4)
+```
+
+## Session information
+
+```{r session}
+sessionInfo()
+```
